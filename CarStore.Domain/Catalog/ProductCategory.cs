@@ -2,11 +2,17 @@ namespace CarStore.Domain.Catalog;
 
 public class ProductCategory
 {
-    public long ProductId { get; set; }
-    public long CategoryId { get; set; }
-    public bool IsPrimary { get; set; }
-    public int SortOrder { get; set; }
+    private ProductCategory() { }
+    public ProductCategory(long productId, long categoryId, bool isPrimary = false, int sortOrder = 0)
+    { ProductId = productId; CategoryId = categoryId; IsPrimary = isPrimary; SortOrder = sortOrder; }
 
-    public Product Product { get; set; } = null!;
-    public Category Category { get; set; } = null!;
+    public long ProductId { get; private set; }
+    public long CategoryId { get; private set; }
+    public bool IsPrimary { get; private set; }
+    public int SortOrder { get; set; }
+    public Product Product { get; private set; } = null!;
+    public Category Category { get; private set; } = null!;
+
+    public void SetPrimary(bool isPrimary) => IsPrimary = isPrimary;
+    public void ChangeSortOrder(int sortOrder) => SortOrder = sortOrder;
 }

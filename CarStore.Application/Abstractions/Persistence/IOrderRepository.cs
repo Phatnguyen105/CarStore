@@ -1,6 +1,5 @@
 namespace CarStore.Application.Abstractions.Persistence;
 
-public interface IOrderRepository
+public interface IOrderRepository : IEntityRepository<Order>
 {
-    
 }

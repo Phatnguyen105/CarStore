@@ -1,6 +1,10 @@
 namespace CarStore.Application.Common.Exceptions;
 
-public class ValidationException : Exception
+public sealed class ValidationException : AppException
 {
-    public ValidationException(string message) : base(message) { }
+    public ValidationException(IReadOnlyDictionary<string, string[]> errors)
+        : base(ErrorMessages.ValidationFailed, ErrorCodes.Validation, ErrorTitles.Validation, 400, errors) { }
+
+    public ValidationException(string message, IReadOnlyDictionary<string, string[]>? errors = null)
+        : base(message, ErrorCodes.Validation, ErrorTitles.Validation, 400, errors) { }
 }

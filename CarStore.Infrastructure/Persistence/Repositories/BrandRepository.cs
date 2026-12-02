@@ -1,6 +1,7 @@
 namespace CarStore.Infrastructure.Persistence.Repositories;
 
-public class BrandRepository : CarStore.Application.Abstractions.Persistence.IBrandRepository
+public sealed class BrandRepository : SoftDeleteRepository<Brand>,
+    IBrandRepository
 {
-    
+    public BrandRepository(ApplicationDbContext context) : base(context) { }
 }

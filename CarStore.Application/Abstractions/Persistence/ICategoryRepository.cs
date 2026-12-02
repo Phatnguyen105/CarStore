@@ -1,6 +1,5 @@
 namespace CarStore.Application.Abstractions.Persistence;
 
-public interface ICategoryRepository
+public interface ICategoryRepository : ISoftDeleteRepository<Category>
 {
-    
 }

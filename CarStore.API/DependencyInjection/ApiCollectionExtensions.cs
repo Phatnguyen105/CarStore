@@ -6,9 +6,14 @@ public static class ApiCollectionExtensions
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        services.AddControllers().AddJsonOptions(options =>
-            options.JsonSerializerOptions.Converters.Add(
-                new System.Text.Json.Serialization.JsonStringEnumConverter()));
+        services.AddScoped<ValidationActionFilter>();
+        services.AddControllers(options =>
+            options.Filters.AddService<ValidationActionFilter>())
+            .AddJsonOptions(options =>
+                options.JsonSerializerOptions.Converters.Add(
+                    new System.Text.Json.Serialization.JsonStringEnumConverter()));
+        services.Configure<ApiBehaviorOptions>(options =>
+            options.SuppressModelStateInvalidFilter = true);
         services.AddOpenApi();
         services.AddProblemDetails();
         services.AddExceptionHandler<Middlewares.GlobalExceptionHandler>();

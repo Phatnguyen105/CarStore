@@ -1,6 +1,7 @@
 namespace CarStore.Infrastructure.Persistence.Repositories;
 
-public class OrderRepository : CarStore.Application.Abstractions.Persistence.IOrderRepository
+public sealed class OrderRepository : EntityRepository<Order>,
+    IOrderRepository
 {
-    
+    public OrderRepository(ApplicationDbContext context) : base(context) { }
 }

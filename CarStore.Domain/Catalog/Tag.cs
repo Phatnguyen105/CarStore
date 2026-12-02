@@ -2,7 +2,11 @@ namespace CarStore.Domain.Catalog;
 
 public class Tag : SoftDeletableEntityBase
 {
-    public required string Name { get; set; }
-    public required string Slug { get; set; }
-    public ICollection<ProductTag> ProductTags { get; set; } = new List<ProductTag>();
+    private readonly List<ProductTag> _productTags = [];
+    private Tag() { }
+    public Tag(string name, string slug) { Name = name; Slug = slug; }
+    public string Name { get; set; } = null!;
+    public string Slug { get; private set; } = null!;
+    public IReadOnlyCollection<ProductTag> ProductTags => _productTags;
+    public void Update(string name, string slug) { Name = name; Slug = slug; }
 }

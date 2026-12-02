@@ -1,6 +1,7 @@
 namespace CarStore.Infrastructure.Persistence.Repositories;
 
-public class CategoryRepository : CarStore.Application.Abstractions.Persistence.ICategoryRepository
+public sealed class CategoryRepository : SoftDeleteRepository<Category>,
+    ICategoryRepository
 {
-    
+    public CategoryRepository(ApplicationDbContext context) : base(context) { }
 }

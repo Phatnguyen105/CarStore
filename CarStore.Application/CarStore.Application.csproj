@@ -20,4 +20,9 @@
       <Folder Include="Features\Orders\DTOs\" />
     </ItemGroup>
 
+    <ItemGroup>
+      <PackageReference Include="AutoMapper" Version="17.0.0" />
+      <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
+    </ItemGroup>
+
 </Project>

@@ -1,7 +1,3 @@
-using CarStore.API.DependencyInjection;
-using CarStore.Application.DependencyInjection;
-using CarStore.Infrastructure.DependencyInjection;
-
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services
@@ -13,6 +9,10 @@ var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
 {
+    app.Services
+        .GetRequiredService<AutoMapper.IConfigurationProvider>()
+        .AssertConfigurationIsValid();
+
     app.MapOpenApi();
 }
 

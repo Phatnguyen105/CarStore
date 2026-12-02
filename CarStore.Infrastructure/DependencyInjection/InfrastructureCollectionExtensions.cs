@@ -2,30 +2,29 @@ namespace CarStore.Infrastructure.DependencyInjection;
 
 public static class InfrastructureCollectionExtensions
 {
-    public static Microsoft.Extensions.DependencyInjection.IServiceCollection AddInfrastructureServices(
-        this Microsoft.Extensions.DependencyInjection.IServiceCollection services,
-        Microsoft.Extensions.Configuration.IConfiguration configuration)
+    public static IServiceCollection AddInfrastructureServices(
+        this IServiceCollection services,
+        IConfiguration configuration)
     {
         var connectionString = configuration["ConnectionStrings:DefaultConnection"]
             ?? throw new InvalidOperationException("Connection string 'DefaultConnection' is not configured.");
 
-        services.AddSingleton<Interceptors.AuditableEntityInterceptor>();
-        services.AddDbContext<Persistence.ApplicationDbContext>((provider, options) =>
+        services.AddSingleton<AuditableEntityInterceptor>();
+        services.AddDbContext<ApplicationDbContext>((provider, options) =>
             options.UseSqlServer(connectionString)
-                .AddInterceptors(provider.GetRequiredService<Interceptors.AuditableEntityInterceptor>()));
+                .AddInterceptors(provider.GetRequiredService<AuditableEntityInterceptor>()));
         services.AddIdentityCore<ApplicationUser>()
             .AddRoles<IdentityRole<long>>()
-            .AddEntityFrameworkStores<Persistence.ApplicationDbContext>();
-        services.AddScoped<CarStore.Application.Abstractions.Persistence.IUnitOfWork,
-            Persistence.UnitOfWork.UnitOfWork>();
-        services.AddScoped<CarStore.Application.Abstractions.Persistence.IBrandRepository,
-            Persistence.Repositories.BrandRepository>();
-        services.AddScoped<CarStore.Application.Abstractions.Persistence.ICategoryRepository,
-            Persistence.Repositories.CategoryRepository>();
-        services.AddScoped<CarStore.Application.Abstractions.Persistence.IProductRepository,
-            Persistence.Repositories.ProductRepository>();
-        services.AddScoped<CarStore.Application.Abstractions.Persistence.IOrderRepository,
-            Persistence.Repositories.OrderRepository>();
+            .AddEntityFrameworkStores<ApplicationDbContext>();
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped(typeof(IGenericRepository<>), typeof(GenericRepository<>));
+        services.AddScoped(typeof(IEntityRepository<>), typeof(EntityRepository<>));
+        services.AddScoped(typeof(ISoftDeleteRepository<>), typeof(SoftDeleteRepository<>));
+        services.AddScoped<IUsersRepository, UsersRepository>();
+        services.AddScoped<IBrandRepository, BrandRepository>();
+        services.AddScoped<ICategoryRepository, CategoryRepository>();
+        services.AddScoped<IProductRepository, ProductRepository>();
+        services.AddScoped<IOrderRepository, OrderRepository>();
 
         return services;
     }

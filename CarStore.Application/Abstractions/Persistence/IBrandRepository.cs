@@ -1,6 +1,5 @@
 namespace CarStore.Application.Abstractions.Persistence;
 
-public interface IBrandRepository
+public interface IBrandRepository : ISoftDeleteRepository<Brand>
 {
-    
 }

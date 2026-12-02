@@ -1,0 +1,22 @@
+global using Microsoft.Extensions.DependencyInjection;
+global using AutoMapper;
+global using FluentValidation;
+
+global using CarStore.Application.Common.Constants;
+global using CarStore.Application.Common.Models;
+global using CarStore.Application.Models.Common.Requests;
+global using CarStore.Application.Models.Common.Responses;
+global using CarStore.Application.Models.Carts.Responses;
+global using CarStore.Application.Models.Catalog.Responses;
+global using CarStore.Application.Models.Customers.Responses;
+global using CarStore.Application.Models.Customers.Requests;
+global using CarStore.Application.Models.Media.Responses;
+global using CarStore.Application.Models.Orders.Responses;
+global using CarStore.Domain.Common;
+global using CarStore.Domain.Catalog;
+global using CarStore.Domain.Catalog.Enums;
+global using CarStore.Domain.Carts;
+global using CarStore.Domain.Customers;
+global using CarStore.Domain.Media.Enums;
+global using CarStore.Domain.Media;
+global using CarStore.Domain.Orders;

@@ -46,8 +46,7 @@ public sealed class AuditableEntityInterceptor : SaveChangesInterceptor
             if (entry.State == EntityState.Deleted && entry.Entity is ISoftDeletable softDeletable)
             {
                 entry.State = EntityState.Modified;
-                softDeletable.IsDeleted = true;
-                softDeletable.DeletedAt = now;
+                softDeletable.MarkDeleted(now);
                 entry.Property(nameof(EntityBase.CreatedAt)).IsModified = false;
                 entry.Property(nameof(EntityBase.PublicId)).IsModified = false;
                 entry.Property(nameof(EntityBase.UpdatedAt)).CurrentValue = now;
