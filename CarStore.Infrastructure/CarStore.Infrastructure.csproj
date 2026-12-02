@@ -1,0 +1,31 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.13" />
+      <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.13" />
+      <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.13" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\CarStore.Application\CarStore.Application.csproj" />
+      <ProjectReference Include="..\CarStore.Domain\CarStore.Domain.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <Folder Include="Persistence\Configurations\Carts\" />
+      <Folder Include="Persistence\Configurations\Customers\" />
+      <Folder Include="Persistence\Configurations\Orders\" />
+      <Folder Include="Persistence\Migrations\" />
+    </ItemGroup>
+
+</Project>

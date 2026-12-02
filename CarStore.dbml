@@ -1,0 +1,1276 @@
+Project CarStore {
+  database_type: 'SQLServer'
+  Note: '''
+    Production schema for an ASP.NET Core modular monolith using EF Core and one
+    SQL Server database. Modules share local ACID transactions; no microservices
+    or message broker are required.
+
+    Money uses decimal(19,2) with an explicit currency snapshot. Timestamps are
+    datetimeoffset written in UTC. Status/type columns map to string C# enums and
+    must also have SQL CHECK constraints in migrations.
+
+    Never store card numbers, CVV, gateway secrets, or sensitive raw payloads.
+    Order, payment, refund, stock and audit history must never be hard-deleted.
+  '''
+}
+
+// ============================================================================
+// 1. CATALOG
+// ============================================================================
+
+Table Brands {
+  BrandId uniqueidentifier [pk, not null]
+  Name nvarchar(150) [not null, unique]
+  Slug varchar(180) [not null, unique]
+  Description nvarchar(max)
+  LogoUrl nvarchar(500)
+  Country nvarchar(100)
+  IsActive bit [not null, default: 1]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+}
+
+Table CarManufacturers {
+  CarManufacturerId uniqueidentifier [pk, not null]
+  Name nvarchar(150) [not null, unique]
+  Slug varchar(180) [not null, unique]
+  Country nvarchar(100)
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+}
+
+Table CarModels {
+  CarModelId uniqueidentifier [pk, not null]
+  CarManufacturerId uniqueidentifier [not null]
+  ModelName nvarchar(180) [not null]
+  Generation nvarchar(80)
+  ModelYear smallint
+  Description nvarchar(max)
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+
+  indexes { (CarManufacturerId, ModelName, Generation, ModelYear) }
+  checks { `ModelYear IS NULL OR ModelYear BETWEEN 1886 AND 2200` [name: 'CK_CarModels_ModelYear'] }
+}
+
+Table Categories {
+  CategoryId uniqueidentifier [pk, not null]
+  ParentCategoryId uniqueidentifier
+  Name nvarchar(150) [not null]
+  Slug varchar(180) [not null, unique]
+  Description nvarchar(500)
+  SortOrder int [not null, default: 0]
+  IsActive bit [not null, default: 1]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+
+  indexes { ParentCategoryId }
+  checks {
+    `ParentCategoryId IS NULL OR ParentCategoryId <> CategoryId` [name: 'CK_Categories_NotSelfParent']
+    `SortOrder >= 0` [name: 'CK_Categories_SortOrder']
+  }
+  Note: 'The application must prevent deeper hierarchy cycles.'
+}
+
+Table Collections {
+  CollectionId uniqueidentifier [pk, not null]
+  Name nvarchar(180) [not null]
+  Slug varchar(200) [not null, unique]
+  Description nvarchar(max)
+  CoverMediaId uniqueidentifier
+  IsFeatured bit [not null, default: 0]
+  IsActive bit [not null, default: 1]
+  SortOrder int [not null, default: 0]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+}
+
+Table Tags {
+  TagId uniqueidentifier [pk, not null]
+  Name nvarchar(100) [not null, unique]
+  Slug varchar(120) [not null, unique]
+  CreatedAt datetimeoffset [not null]
+}
+
+Table Products {
+  ProductId uniqueidentifier [pk, not null]
+  BrandId uniqueidentifier [not null]
+  CarModelId uniqueidentifier
+  Name nvarchar(300) [not null]
+  Slug varchar(350) [not null, unique]
+  ShortDescription nvarchar(1000)
+  Description nvarchar(max)
+  Material nvarchar(150)
+  IsLimitedEdition bit [not null, default: 0]
+  LimitedQuantity int
+  IsChaseAvailable bit [not null, default: 0]
+  ChasePolicy nvarchar(1000)
+  Status varchar(30) [not null, default: 'Draft', note: 'Draft, Published, Archived']
+  SeoTitle nvarchar(180)
+  SeoDescription nvarchar(320)
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes {
+    (BrandId, Status)
+    (CarModelId, Status)
+    (Status, CreatedAt)
+  }
+  checks {
+    `LimitedQuantity IS NULL OR LimitedQuantity > 0` [name: 'CK_Products_LimitedQuantity']
+    `Status IN ('Draft','Published','Archived')` [name: 'CK_Products_Status']
+  }
+}
+
+Table ProductVariants {
+  VariantId uniqueidentifier [pk, not null]
+  ProductId uniqueidentifier [not null]
+  SKU varchar(100) [not null, unique]
+  Barcode varchar(100)
+  Color nvarchar(100)
+  Scale varchar(20) [not null]
+  PackagingType varchar(30) [not null, default: 'StandardBox', note: 'StandardBox, Blister, AcrylicBox, DisplayCase, Other']
+  Price decimal(19,2) [not null]
+  CompareAtPrice decimal(19,2)
+  CostPrice decimal(19,2)
+  CurrencyCode char(3) [not null, default: 'VND']
+  ModelLengthMm decimal(10,2)
+  ModelWidthMm decimal(10,2)
+  ModelHeightMm decimal(10,2)
+  ModelWeightG decimal(10,2)
+  PackageLengthMm decimal(10,2)
+  PackageWidthMm decimal(10,2)
+  PackageHeightMm decimal(10,2)
+  PackageWeightG decimal(10,2)
+  IsActive bit [not null, default: 1]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes {
+    ProductId
+    Barcode [unique, note: 'Filtered unique WHERE Barcode IS NOT NULL']
+    (ProductId, VariantId) [unique]
+    (Scale, Price)
+  }
+  checks {
+    `Price >= 0` [name: 'CK_Variants_Price']
+    `CompareAtPrice IS NULL OR CompareAtPrice >= Price` [name: 'CK_Variants_CompareAtPrice']
+    `CostPrice IS NULL OR CostPrice >= 0` [name: 'CK_Variants_CostPrice']
+    `ModelLengthMm IS NULL OR ModelLengthMm > 0` [name: 'CK_Variants_ModelLength']
+    `ModelWidthMm IS NULL OR ModelWidthMm > 0` [name: 'CK_Variants_ModelWidth']
+    `ModelHeightMm IS NULL OR ModelHeightMm > 0` [name: 'CK_Variants_ModelHeight']
+    `ModelWeightG IS NULL OR ModelWeightG > 0` [name: 'CK_Variants_ModelWeight']
+    `PackageLengthMm IS NULL OR PackageLengthMm > 0` [name: 'CK_Variants_PackageLength']
+    `PackageWidthMm IS NULL OR PackageWidthMm > 0` [name: 'CK_Variants_PackageWidth']
+    `PackageHeightMm IS NULL OR PackageHeightMm > 0` [name: 'CK_Variants_PackageHeight']
+    `PackageWeightG IS NULL OR PackageWeightG > 0` [name: 'CK_Variants_PackageWeight']
+  }
+}
+
+Table ProductCategories {
+  ProductId uniqueidentifier [not null]
+  CategoryId uniqueidentifier [not null]
+  IsPrimary bit [not null, default: 0]
+  SortOrder int [not null, default: 0]
+  indexes {
+    (ProductId, CategoryId) [pk]
+    (CategoryId, SortOrder)
+  }
+  Note: 'Create filtered unique index UNIQUE(ProductId) WHERE IsPrimary = 1.'
+}
+
+Table ProductCollections {
+  ProductId uniqueidentifier [not null]
+  CollectionId uniqueidentifier [not null]
+  SortOrder int [not null, default: 0]
+  indexes {
+    (ProductId, CollectionId) [pk]
+    (CollectionId, SortOrder)
+  }
+}
+
+Table ProductTags {
+  ProductId uniqueidentifier [not null]
+  TagId uniqueidentifier [not null]
+  indexes {
+    (ProductId, TagId) [pk]
+    (TagId, ProductId)
+  }
+}
+
+// ============================================================================
+// 2. MEDIA
+// ============================================================================
+
+Table MediaAssets {
+  MediaAssetId uniqueidentifier [pk, not null]
+  MediaType varchar(20) [not null, note: 'Image, Video, Document']
+  Provider varchar(30) [not null, note: 'CloudflareR2, CloudflareStream, Other']
+  StorageKey nvarchar(500)
+  ProviderAssetId nvarchar(200)
+  ThumbnailUrl nvarchar(1000)
+  MimeType varchar(100)
+  FileSizeBytes bigint
+  Width int
+  Height int
+  DurationSeconds decimal(10,2)
+  Status varchar(30) [not null, default: 'Uploading', note: 'Uploading, Processing, Ready, Failed, Deleted']
+  AltText nvarchar(300)
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+
+  indexes {
+    (Provider, ProviderAssetId) [unique, note: 'Filtered unique WHERE ProviderAssetId IS NOT NULL']
+    (MediaType, Status)
+  }
+}
+
+Table ProductMedia {
+  ProductMediaId uniqueidentifier [pk, not null]
+  ProductId uniqueidentifier [not null]
+  VariantId uniqueidentifier
+  MediaAssetId uniqueidentifier [not null]
+  DisplayOrder int [not null, default: 0]
+  IsPrimary bit [not null, default: 0]
+  CreatedAt datetimeoffset [not null]
+
+  indexes {
+    (ProductId, DisplayOrder)
+    (VariantId, DisplayOrder)
+    (ProductId, VariantId, MediaAssetId) [unique]
+  }
+  Note: 'VariantId NULL means shared media. Add filtered unique indexes for one primary per product/variant.'
+}
+
+// ============================================================================
+// 3. IDENTITY AND CART
+// ============================================================================
+
+Table Users {
+  UserId uniqueidentifier [pk, not null]
+  FullName nvarchar(150) [not null]
+  UserName nvarchar(256)
+  NormalizedUserName nvarchar(256)
+  Email nvarchar(256)
+  NormalizedEmail nvarchar(256)
+  EmailConfirmed bit [not null, default: 0]
+  PhoneNumber nvarchar(30)
+  PhoneNumberConfirmed bit [not null, default: 0]
+  PasswordHash nvarchar(max)
+  SecurityStamp nvarchar(max)
+  ConcurrencyStamp nvarchar(max)
+  TwoFactorEnabled bit [not null, default: 0]
+  LockoutEnd datetimeoffset
+  LockoutEnabled bit [not null, default: 0]
+  AccessFailedCount int [not null, default: 0]
+  Status varchar(30) [not null, default: 'Active', note: 'Active, Suspended, Deactivated']
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  LastLoginAt datetimeoffset
+
+  indexes {
+    NormalizedUserName [unique, note: 'Filtered unique WHERE NormalizedUserName IS NOT NULL']
+    NormalizedEmail [unique, note: 'Filtered unique WHERE NormalizedEmail IS NOT NULL']
+    (Status, CreatedAt)
+  }
+  Note: 'Map ASP.NET Identity ApplicationUser here; Identity manages roles, claims, logins and tokens.'
+}
+
+Table UserAddresses {
+  AddressId uniqueidentifier [pk, not null]
+  UserId uniqueidentifier [not null]
+  RecipientName nvarchar(150) [not null]
+  PhoneNumber varchar(30) [not null]
+  AddressLine1 nvarchar(300) [not null]
+  AddressLine2 nvarchar(200)
+  Ward nvarchar(120)
+  District nvarchar(120)
+  Province nvarchar(120) [not null]
+  CountryCode char(2) [not null, default: 'VN']
+  PostalCode varchar(20)
+  IsDefault bit [not null, default: 0]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  indexes { UserId }
+  Note: 'Create filtered unique index UNIQUE(UserId) WHERE IsDefault = 1. Orders use snapshots.'
+}
+
+Table Carts {
+  CartId uniqueidentifier [pk, not null]
+  UserId uniqueidentifier
+  GuestTokenHash varchar(128)
+  Status varchar(30) [not null, default: 'Active', note: 'Active, Converted, Abandoned, Expired']
+  ExpiresAt datetimeoffset
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes {
+    (UserId, Status)
+    GuestTokenHash [unique, note: 'Filtered unique WHERE GuestTokenHash IS NOT NULL']
+  }
+  checks {
+    `(UserId IS NOT NULL AND GuestTokenHash IS NULL) OR (UserId IS NULL AND GuestTokenHash IS NOT NULL)` [name: 'CK_Carts_OneOwner']
+  }
+  Note: 'Create filtered unique index UNIQUE(UserId) WHERE Status = Active AND UserId IS NOT NULL.'
+}
+
+Table CartItems {
+  CartItemId uniqueidentifier [pk, not null]
+  CartId uniqueidentifier [not null]
+  VariantId uniqueidentifier [not null]
+  Quantity int [not null]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  indexes {
+    (CartId, VariantId) [unique]
+    VariantId
+  }
+  checks { `Quantity > 0` [name: 'CK_CartItems_Quantity'] }
+}
+
+// ============================================================================
+// 4. PROMOTIONS AND ORDERS
+// ============================================================================
+
+Table Coupons {
+  CouponId uniqueidentifier [pk, not null]
+  Code varchar(50) [not null, unique]
+  Description nvarchar(500)
+  DiscountType varchar(30) [not null, note: 'Percentage, FixedAmount']
+  DiscountValue decimal(19,2) [not null]
+  MinimumOrderAmount decimal(19,2)
+  MaximumDiscountAmount decimal(19,2)
+  UsageLimit int
+  UsageLimitPerCustomer int
+  StartAt datetimeoffset [not null]
+  EndAt datetimeoffset [not null]
+  IsActive bit [not null, default: 1]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes { (IsActive, StartAt, EndAt) }
+  checks {
+    `DiscountValue > 0` [name: 'CK_Coupons_DiscountValue']
+    `DiscountType <> 'Percentage' OR DiscountValue <= 100` [name: 'CK_Coupons_Percentage']
+    `MinimumOrderAmount IS NULL OR MinimumOrderAmount >= 0` [name: 'CK_Coupons_MinimumOrder']
+    `MaximumDiscountAmount IS NULL OR MaximumDiscountAmount > 0` [name: 'CK_Coupons_MaximumDiscount']
+    `UsageLimit IS NULL OR UsageLimit > 0` [name: 'CK_Coupons_UsageLimit']
+    `UsageLimitPerCustomer IS NULL OR UsageLimitPerCustomer > 0` [name: 'CK_Coupons_PerCustomer']
+    `EndAt > StartAt` [name: 'CK_Coupons_DateRange']
+  }
+  Note: 'No scope rows means the coupon applies to the entire eligible catalog.'
+}
+
+Table CouponProducts {
+  CouponId uniqueidentifier [not null]
+  ProductId uniqueidentifier [not null]
+  indexes {
+    (CouponId, ProductId) [pk]
+    (ProductId, CouponId)
+  }
+}
+
+Table CouponCategories {
+  CouponId uniqueidentifier [not null]
+  CategoryId uniqueidentifier [not null]
+  indexes {
+    (CouponId, CategoryId) [pk]
+    (CategoryId, CouponId)
+  }
+}
+
+Table CouponVariants {
+  CouponId uniqueidentifier [not null]
+  VariantId uniqueidentifier [not null]
+  indexes {
+    (CouponId, VariantId) [pk]
+    (VariantId, CouponId)
+  }
+}
+
+Table Orders {
+  OrderId uniqueidentifier [pk, not null]
+  OrderNumber varchar(30) [not null, unique]
+  UserId uniqueidentifier
+  CustomerEmail nvarchar(256) [not null, note: 'Immutable checkout snapshot for users and guests']
+  CustomerIdentityHash varchar(128)
+  OrderType varchar(30) [not null, default: 'Regular', note: 'Regular, PreOrder, Mixed']
+  Status varchar(30) [not null, default: 'PendingPayment', note: 'PendingPayment, Confirmed, Processing, PartiallyShipped, Shipped, Delivered, Completed, Cancelled']
+  PaymentStatus varchar(30) [not null, default: 'Unpaid', note: 'Unpaid, PartiallyPaid, Paid, PartiallyRefunded, Refunded']
+  FulfillmentStatus varchar(30) [not null, default: 'Unfulfilled', note: 'Unfulfilled, PartiallyFulfilled, Fulfilled, Returned']
+  CurrencyCode char(3) [not null, default: 'VND']
+  ItemsSubtotalAmount decimal(19,2) [not null]
+  ItemDiscountAmount decimal(19,2) [not null, default: 0]
+  OrderDiscountAmount decimal(19,2) [not null, default: 0]
+  ShippingFee decimal(19,2) [not null, default: 0]
+  TaxAmount decimal(19,2) [not null, default: 0]
+  TotalAmount decimal(19,2) [not null]
+  RecipientName nvarchar(150) [not null]
+  RecipientPhone varchar(30) [not null]
+  ShippingAddressLine1 nvarchar(300) [not null]
+  ShippingAddressLine2 nvarchar(200)
+  ShippingWard nvarchar(120)
+  ShippingDistrict nvarchar(120)
+  ShippingProvince nvarchar(120) [not null]
+  ShippingCountryCode char(2) [not null, default: 'VN']
+  ShippingPostalCode varchar(20)
+  CustomerNote nvarchar(1000)
+  AdminNote nvarchar(1000)
+  PlacedAt datetimeoffset [not null]
+  ConfirmedAt datetimeoffset
+  CancelledAt datetimeoffset
+  CompletedAt datetimeoffset
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes {
+    (UserId, PlacedAt)
+    (CustomerEmail, PlacedAt)
+    (Status, PlacedAt)
+    (PaymentStatus, PlacedAt)
+  }
+  checks {
+    `ItemsSubtotalAmount >= 0` [name: 'CK_Orders_Subtotal']
+    `ItemDiscountAmount >= 0` [name: 'CK_Orders_ItemDiscount']
+    `OrderDiscountAmount >= 0` [name: 'CK_Orders_OrderDiscount']
+    `ShippingFee >= 0` [name: 'CK_Orders_ShippingFee']
+    `TaxAmount >= 0` [name: 'CK_Orders_Tax']
+    `TotalAmount = ItemsSubtotalAmount - ItemDiscountAmount - OrderDiscountAmount + ShippingFee + TaxAmount` [name: 'CK_Orders_TotalFormula']
+  }
+}
+
+Table OrderItems {
+  OrderItemId uniqueidentifier [pk, not null]
+  OrderId uniqueidentifier [not null]
+  VariantId uniqueidentifier [not null]
+  ProductLaunchId uniqueidentifier
+  ProductName nvarchar(300) [not null]
+  SKU varchar(100) [not null]
+  Scale varchar(20)
+  Color nvarchar(100)
+  PackagingTypeSnapshot nvarchar(50)
+  Quantity int [not null]
+  UnitPrice decimal(19,2) [not null]
+  LineSubtotal decimal(19,2) [not null]
+  LineDiscountAmount decimal(19,2) [not null, default: 0]
+  LineTotal decimal(19,2) [not null]
+  CreatedAt datetimeoffset [not null]
+
+  indexes {
+    OrderId
+    VariantId
+    ProductLaunchId
+    (OrderItemId, VariantId) [unique]
+  }
+  checks {
+    `Quantity > 0` [name: 'CK_OrderItems_Quantity']
+    `UnitPrice >= 0` [name: 'CK_OrderItems_UnitPrice']
+    `LineSubtotal = Quantity * UnitPrice` [name: 'CK_OrderItems_SubtotalFormula']
+    `LineDiscountAmount >= 0 AND LineDiscountAmount <= LineSubtotal` [name: 'CK_OrderItems_Discount']
+    `LineTotal = LineSubtotal - LineDiscountAmount` [name: 'CK_OrderItems_TotalFormula']
+  }
+}
+
+Table OrderDiscounts {
+  OrderDiscountId uniqueidentifier [pk, not null]
+  OrderId uniqueidentifier [not null]
+  CouponId uniqueidentifier
+  DiscountSource varchar(30) [not null, note: 'Coupon, Promotion, Manual']
+  CodeSnapshot varchar(50)
+  DescriptionSnapshot nvarchar(500)
+  Amount decimal(19,2) [not null]
+  CreatedByUserId uniqueidentifier
+  CreatedAt datetimeoffset [not null]
+  indexes {
+    OrderId
+    CouponId
+  }
+  checks { `Amount > 0` [name: 'CK_OrderDiscounts_Amount'] }
+}
+
+Table OrderDiscountAllocations {
+  OrderDiscountId uniqueidentifier [not null]
+  OrderItemId uniqueidentifier [not null]
+  Amount decimal(19,2) [not null]
+  indexes {
+    (OrderDiscountId, OrderItemId) [pk]
+    OrderItemId
+  }
+  checks { `Amount > 0` [name: 'CK_OrderDiscountAllocations_Amount'] }
+  Note: 'Allocates order discounts to lines for accurate refunds and reporting.'
+}
+
+Table CouponRedemptions {
+  CouponRedemptionId uniqueidentifier [pk, not null]
+  CouponId uniqueidentifier [not null]
+  OrderId uniqueidentifier [not null, unique]
+  UserId uniqueidentifier
+  CustomerIdentityHash varchar(128)
+  DiscountAmount decimal(19,2) [not null]
+  Status varchar(30) [not null, default: 'Reserved', note: 'Reserved, Redeemed, Released']
+  ReservedAt datetimeoffset [not null]
+  RedeemedAt datetimeoffset
+  ReleasedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (CouponId, Status)
+    (CouponId, UserId, Status)
+    (CouponId, CustomerIdentityHash, Status)
+  }
+  checks {
+    `DiscountAmount > 0` [name: 'CK_CouponRedemptions_Amount']
+    `UserId IS NOT NULL OR CustomerIdentityHash IS NOT NULL` [name: 'CK_CouponRedemptions_Customer']
+  }
+}
+
+Table OrderStatusHistory {
+  OrderStatusHistoryId uniqueidentifier [pk, not null]
+  OrderId uniqueidentifier [not null]
+  FromStatus varchar(30)
+  ToStatus varchar(30) [not null]
+  Reason nvarchar(500)
+  ChangedByUserId uniqueidentifier
+  ChangedAt datetimeoffset [not null]
+  indexes { (OrderId, ChangedAt) }
+}
+
+// ============================================================================
+// 5. PAYMENT — INTENT, ATTEMPT, WEBHOOK, LEDGER AND REFUND
+// ============================================================================
+
+Table PaymentIntents {
+  PaymentIntentId uniqueidentifier [pk, not null]
+  OrderId uniqueidentifier [not null]
+  Purpose varchar(30) [not null, note: 'Full, Deposit, Balance']
+  ExpectedAmount decimal(19,2) [not null]
+  PaidAmount decimal(19,2) [not null, default: 0, note: 'Projection from successful ledger entries']
+  RefundedAmount decimal(19,2) [not null, default: 0, note: 'Projection from successful refunds']
+  CurrencyCode char(3) [not null]
+  Status varchar(30) [not null, default: 'Pending', note: 'Pending, Processing, PartiallyPaid, Succeeded, Cancelled, Expired']
+  DueAt datetimeoffset
+  ExpiresAt datetimeoffset
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes {
+    (OrderId, Purpose)
+    (Status, ExpiresAt)
+  }
+  checks {
+    `ExpectedAmount > 0` [name: 'CK_PaymentIntents_ExpectedAmount']
+    `PaidAmount >= 0` [name: 'CK_PaymentIntents_PaidAmount']
+    `RefundedAmount >= 0 AND RefundedAmount <= PaidAmount` [name: 'CK_PaymentIntents_RefundedAmount']
+  }
+}
+
+Table PaymentAttempts {
+  PaymentAttemptId uniqueidentifier [pk, not null]
+  PaymentIntentId uniqueidentifier [not null]
+  PaymentMethod varchar(30) [not null, note: 'COD, BankTransfer, VNPay, MoMo']
+  Provider varchar(30) [not null, note: 'Manual, VNPay, MoMo']
+  MerchantReference varchar(100) [not null]
+  IdempotencyKey varchar(200) [not null, unique]
+  ProviderRequestId varchar(200)
+  ProviderTransactionId varchar(200)
+  RequestedAmount decimal(19,2) [not null]
+  CurrencyCode char(3) [not null]
+  Status varchar(30) [not null, default: 'Created', note: 'Created, Pending, RequiresAction, Succeeded, Failed, Cancelled, Expired, Unknown']
+  PaymentUrl nvarchar(2000)
+  FailureCode varchar(100)
+  FailureMessage nvarchar(1000)
+  RequestedAt datetimeoffset [not null]
+  ExpiresAt datetimeoffset
+  SucceededAt datetimeoffset
+  LastCheckedAt datetimeoffset
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes {
+    (PaymentIntentId, Status)
+    (Provider, MerchantReference) [unique]
+    (Provider, ProviderRequestId) [unique, note: 'Filtered unique WHERE ProviderRequestId IS NOT NULL']
+    (Provider, ProviderTransactionId) [unique, note: 'Filtered unique WHERE ProviderTransactionId IS NOT NULL']
+    (Status, RequestedAt)
+  }
+  checks { `RequestedAmount > 0` [name: 'CK_PaymentAttempts_Amount'] }
+  Note: 'One row per retry. Browser return URLs never mark an attempt successful.'
+}
+
+Table PaymentAttemptAttachments {
+  PaymentAttemptId uniqueidentifier [not null]
+  MediaAssetId uniqueidentifier [not null]
+  AttachmentType varchar(30) [not null, note: 'TransferProof, Receipt, Other']
+  CreatedAt datetimeoffset [not null]
+  indexes { (PaymentAttemptId, MediaAssetId) [pk] }
+}
+
+Table PaymentEvents {
+  PaymentEventId uniqueidentifier [pk, not null]
+  PaymentAttemptId uniqueidentifier
+  Provider varchar(30) [not null]
+  ProviderEventId varchar(200)
+  IdempotencyKey varchar(200) [not null, unique]
+  EventType nvarchar(100) [not null]
+  PayloadHash varchar(128) [not null]
+  SanitizedPayloadJson nvarchar(max)
+  IsSignatureValid bit [not null]
+  ProcessingStatus varchar(30) [not null, default: 'Received', note: 'Received, Processed, Duplicate, Rejected, Failed']
+  ReceivedAt datetimeoffset [not null]
+  ProcessedAt datetimeoffset
+  ErrorMessage nvarchar(1000)
+
+  indexes {
+    PaymentAttemptId
+    (Provider, ProviderEventId) [unique, note: 'Filtered unique WHERE ProviderEventId IS NOT NULL']
+    (ProcessingStatus, ReceivedAt)
+  }
+  Note: 'Append-only webhook inbox. Store only sanitized payloads.'
+}
+
+Table Refunds {
+  RefundId uniqueidentifier [pk, not null]
+  PaymentAttemptId uniqueidentifier [not null]
+  RefundReference varchar(100) [not null, unique]
+  IdempotencyKey varchar(200) [not null, unique]
+  RequestedAmount decimal(19,2) [not null]
+  SucceededAmount decimal(19,2) [not null, default: 0]
+  CurrencyCode char(3) [not null]
+  ReasonCode varchar(50)
+  Reason nvarchar(500)
+  Status varchar(30) [not null, default: 'Requested', note: 'Requested, Processing, Succeeded, PartiallySucceeded, Failed, Cancelled, Unknown']
+  ProviderRefundId varchar(200)
+  FailureCode varchar(100)
+  FailureMessage nvarchar(1000)
+  RequestedByUserId uniqueidentifier
+  RequestedAt datetimeoffset [not null]
+  CompletedAt datetimeoffset
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+
+  indexes {
+    (PaymentAttemptId, Status)
+    (PaymentAttemptId, ProviderRefundId) [unique, note: 'Filtered unique WHERE ProviderRefundId IS NOT NULL']
+  }
+  checks {
+    `RequestedAmount > 0` [name: 'CK_Refunds_RequestedAmount']
+    `SucceededAmount >= 0 AND SucceededAmount <= RequestedAmount` [name: 'CK_Refunds_SucceededAmount']
+  }
+}
+
+Table RefundItems {
+  RefundId uniqueidentifier [not null]
+  OrderItemId uniqueidentifier [not null]
+  Quantity int [not null]
+  Amount decimal(19,2) [not null]
+  RestockDisposition varchar(30) [not null, default: 'NoReturn', note: 'Restock, Damaged, Lost, NoReturn']
+  indexes {
+    (RefundId, OrderItemId) [pk]
+    OrderItemId
+  }
+  checks {
+    `Quantity > 0` [name: 'CK_RefundItems_Quantity']
+    `Amount > 0` [name: 'CK_RefundItems_Amount']
+  }
+}
+
+Table PaymentTransactions {
+  PaymentTransactionId uniqueidentifier [pk, not null]
+  PaymentAttemptId uniqueidentifier [not null]
+  RefundId uniqueidentifier
+  TransactionType varchar(30) [not null, note: 'Charge, Refund, Chargeback, Adjustment']
+  Amount decimal(19,2) [not null]
+  CurrencyCode char(3) [not null]
+  ProviderTransactionId varchar(200)
+  Description nvarchar(500)
+  OccurredAt datetimeoffset [not null]
+  CreatedAt datetimeoffset [not null]
+
+  indexes {
+    (PaymentAttemptId, OccurredAt)
+    RefundId
+    (TransactionType, OccurredAt)
+  }
+  checks { `Amount > 0` [name: 'CK_PaymentTransactions_Amount'] }
+  Note: 'Immutable append-only money ledger. Corrections are new reversing/adjustment rows.'
+}
+
+Table PaymentReconciliations {
+  PaymentReconciliationId uniqueidentifier [pk, not null]
+  PaymentAttemptId uniqueidentifier [not null]
+  Provider varchar(30) [not null]
+  ProviderStatus varchar(100)
+  ExpectedAmount decimal(19,2) [not null]
+  ProviderAmount decimal(19,2)
+  CurrencyCode char(3) [not null]
+  IsMatched bit [not null]
+  SanitizedResponseJson nvarchar(max)
+  ErrorMessage nvarchar(1000)
+  CheckedAt datetimeoffset [not null]
+  indexes {
+    (PaymentAttemptId, CheckedAt)
+    (IsMatched, CheckedAt)
+  }
+}
+
+// ============================================================================
+// 6. INVENTORY, SUPPLIERS AND PREORDERS
+// ============================================================================
+
+Table InventoryLocations {
+  LocationId uniqueidentifier [pk, not null]
+  Code varchar(50) [not null, unique]
+  Name nvarchar(150) [not null]
+  LocationType varchar(30) [not null, default: 'Warehouse', note: 'Warehouse, Store, Virtual']
+  Address nvarchar(500)
+  IsActive bit [not null, default: 1]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+}
+
+Table InventoryBalances {
+  InventoryBalanceId uniqueidentifier [pk, not null]
+  LocationId uniqueidentifier [not null]
+  VariantId uniqueidentifier [not null]
+  QuantityOnHand int [not null, default: 0]
+  QuantityReserved int [not null, default: 0]
+  LowStockThreshold int [not null, default: 2]
+  UpdatedAt datetimeoffset [not null]
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (LocationId, VariantId) [unique]
+    (VariantId, LocationId)
+  }
+  checks {
+    `QuantityOnHand >= 0` [name: 'CK_Inventory_OnHand']
+    `QuantityReserved >= 0 AND QuantityReserved <= QuantityOnHand` [name: 'CK_Inventory_Reserved']
+    `LowStockThreshold >= 0` [name: 'CK_Inventory_LowStock']
+  }
+}
+
+Table InventoryMovements {
+  InventoryMovementId uniqueidentifier [pk, not null]
+  LocationId uniqueidentifier [not null]
+  VariantId uniqueidentifier [not null]
+  MovementType varchar(30) [not null, note: 'StockIn, StockOut, Adjustment, Reservation, Release, ReturnIn, TransferIn, TransferOut']
+  QuantityChange int [not null]
+  UnitCost decimal(19,2)
+  ReferenceType varchar(30) [note: 'Order, Shipment, Return, Receipt, Transfer, Manual']
+  ReferenceId uniqueidentifier
+  CorrelationId uniqueidentifier
+  Note nvarchar(500)
+  CreatedByUserId uniqueidentifier
+  CreatedAt datetimeoffset [not null]
+  indexes {
+    (LocationId, VariantId, CreatedAt)
+    (ReferenceType, ReferenceId)
+    CorrelationId
+  }
+  checks {
+    `QuantityChange <> 0` [name: 'CK_InventoryMovements_Quantity']
+    `UnitCost IS NULL OR UnitCost >= 0` [name: 'CK_InventoryMovements_UnitCost']
+  }
+  Note: 'Append-only stock ledger. ReferenceId is intentionally polymorphic.'
+}
+
+Table StockReservations {
+  StockReservationId uniqueidentifier [pk, not null]
+  OrderItemId uniqueidentifier [not null]
+  VariantId uniqueidentifier [not null]
+  LocationId uniqueidentifier [not null]
+  Quantity int [not null]
+  Status varchar(30) [not null, default: 'Active', note: 'Active, Released, Consumed, Expired']
+  ExpiresAt datetimeoffset [not null]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (VariantId, LocationId, Status, ExpiresAt)
+    (OrderItemId, LocationId, Status)
+  }
+  checks { `Quantity > 0` [name: 'CK_StockReservations_Quantity'] }
+  Note: 'Create filtered unique index UNIQUE(OrderItemId, LocationId) WHERE Status = Active.'
+}
+
+Table Suppliers {
+  SupplierId uniqueidentifier [pk, not null]
+  Name nvarchar(200) [not null]
+  ContactName nvarchar(150)
+  Email nvarchar(256)
+  Phone varchar(30)
+  Address nvarchar(500)
+  TaxCode varchar(50)
+  IsActive bit [not null, default: 1]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+}
+
+Table PurchaseOrders {
+  PurchaseOrderId uniqueidentifier [pk, not null]
+  PurchaseOrderNumber varchar(30) [not null, unique]
+  SupplierId uniqueidentifier [not null]
+  DestinationLocationId uniqueidentifier [not null]
+  Status varchar(30) [not null, default: 'Draft', note: 'Draft, Submitted, PartiallyReceived, Received, Cancelled']
+  CurrencyCode char(3) [not null, default: 'VND']
+  SubtotalAmount decimal(19,2) [not null]
+  ShippingAmount decimal(19,2) [not null, default: 0]
+  TotalAmount decimal(19,2) [not null]
+  ExpectedAt datetimeoffset
+  CreatedByUserId uniqueidentifier
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (SupplierId, CreatedAt)
+    (Status, ExpectedAt)
+  }
+  checks {
+    `SubtotalAmount >= 0` [name: 'CK_PurchaseOrders_Subtotal']
+    `ShippingAmount >= 0` [name: 'CK_PurchaseOrders_Shipping']
+    `TotalAmount = SubtotalAmount + ShippingAmount` [name: 'CK_PurchaseOrders_Total']
+  }
+}
+
+Table PurchaseOrderItems {
+  PurchaseOrderItemId uniqueidentifier [pk, not null]
+  PurchaseOrderId uniqueidentifier [not null]
+  VariantId uniqueidentifier [not null]
+  QuantityOrdered int [not null]
+  QuantityReceived int [not null, default: 0]
+  UnitCost decimal(19,2) [not null]
+  indexes {
+    (PurchaseOrderId, VariantId) [unique]
+    VariantId
+  }
+  checks {
+    `QuantityOrdered > 0` [name: 'CK_POItems_Ordered']
+    `QuantityReceived >= 0 AND QuantityReceived <= QuantityOrdered` [name: 'CK_POItems_Received']
+    `UnitCost >= 0` [name: 'CK_POItems_UnitCost']
+  }
+}
+
+Table GoodsReceipts {
+  GoodsReceiptId uniqueidentifier [pk, not null]
+  ReceiptNumber varchar(30) [not null, unique]
+  PurchaseOrderId uniqueidentifier [not null]
+  LocationId uniqueidentifier [not null]
+  ReceivedByUserId uniqueidentifier
+  ReceivedAt datetimeoffset [not null]
+  Note nvarchar(500)
+  CreatedAt datetimeoffset [not null]
+
+  indexes {
+    (PurchaseOrderId, ReceivedAt)
+    (LocationId, ReceivedAt)
+  }
+}
+
+Table GoodsReceiptItems {
+  GoodsReceiptId uniqueidentifier [not null]
+  PurchaseOrderItemId uniqueidentifier [not null]
+  QuantityReceived int [not null]
+  UnitCost decimal(19,2) [not null]
+
+  indexes {
+    (GoodsReceiptId, PurchaseOrderItemId) [pk]
+    PurchaseOrderItemId
+  }
+  checks {
+    `QuantityReceived > 0` [name: 'CK_GoodsReceiptItems_Quantity']
+    `UnitCost >= 0` [name: 'CK_GoodsReceiptItems_UnitCost']
+  }
+
+  Note: 'Receiving items, updating PO received quantities, inventory balances and stock movements is one transaction.'
+}
+
+Table ProductLaunches {
+  ProductLaunchId uniqueidentifier [pk, not null]
+  VariantId uniqueidentifier [not null]
+  Title nvarchar(200) [not null]
+  LaunchType varchar(30) [not null, note: 'Regular, PreOrder, LimitedDrop']
+  Status varchar(30) [not null, default: 'Draft', note: 'Draft, Scheduled, Open, Closed, Cancelled']
+  LaunchPrice decimal(19,2)
+  CurrencyCode char(3) [not null, default: 'VND']
+  StartAt datetimeoffset [not null]
+  EndAt datetimeoffset
+  EstimatedArrivalAt datetimeoffset
+  AllocationQuantity int
+  ReservedQuantity int [not null, default: 0]
+  MaxPerCustomer int
+  DepositType varchar(30) [note: 'Percentage, FixedAmount']
+  DepositValue decimal(19,2)
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (VariantId, StartAt)
+    (ProductLaunchId, VariantId) [unique]
+    (Status, StartAt)
+  }
+  checks {
+    `EndAt IS NULL OR EndAt > StartAt` [name: 'CK_Launches_DateRange']
+    `AllocationQuantity IS NULL OR AllocationQuantity >= 0` [name: 'CK_Launches_Allocation']
+    `ReservedQuantity >= 0` [name: 'CK_Launches_Reserved']
+    `AllocationQuantity IS NULL OR ReservedQuantity <= AllocationQuantity` [name: 'CK_Launches_Capacity']
+    `MaxPerCustomer IS NULL OR MaxPerCustomer > 0` [name: 'CK_Launches_MaxPerCustomer']
+    `(DepositType IS NULL AND DepositValue IS NULL) OR (DepositType IS NOT NULL AND DepositValue IS NOT NULL)` [name: 'CK_Launches_DepositPair']
+    `DepositValue IS NULL OR DepositValue > 0` [name: 'CK_Launches_DepositValue']
+    `DepositType <> 'Percentage' OR DepositValue <= 100` [name: 'CK_Launches_DepositPercentage']
+  }
+}
+
+Table LaunchReservations {
+  LaunchReservationId uniqueidentifier [pk, not null]
+  ProductLaunchId uniqueidentifier [not null]
+  OrderItemId uniqueidentifier [not null, unique]
+  UserId uniqueidentifier
+  CustomerIdentityHash varchar(128)
+  Quantity int [not null]
+  Status varchar(30) [not null, default: 'Active', note: 'Active, Released, Consumed, Expired']
+  ExpiresAt datetimeoffset
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (ProductLaunchId, Status, ExpiresAt)
+    (ProductLaunchId, UserId, Status)
+    (ProductLaunchId, CustomerIdentityHash, Status)
+  }
+  checks {
+    `Quantity > 0` [name: 'CK_LaunchReservations_Quantity']
+    `UserId IS NOT NULL OR CustomerIdentityHash IS NOT NULL` [name: 'CK_LaunchReservations_Customer']
+  }
+}
+
+// ============================================================================
+// 7. SHIPPING, RETURNS AND CUSTOMER CONTENT
+// ============================================================================
+
+Table Shipments {
+  ShipmentId uniqueidentifier [pk, not null]
+  OrderId uniqueidentifier [not null]
+  ShipmentNumber varchar(40) [not null, unique]
+  CarrierName nvarchar(100)
+  CarrierService nvarchar(100)
+  TrackingNumber varchar(150)
+  Status varchar(30) [not null, default: 'Pending', note: 'Pending, Preparing, Shipped, InTransit, Delivered, FailedDelivery, Returned, Cancelled']
+  ShippingFee decimal(19,2) [not null, default: 0]
+  ShippedAt datetimeoffset
+  DeliveredAt datetimeoffset
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (OrderId, Status)
+    (CarrierName, TrackingNumber)
+  }
+  checks { `ShippingFee >= 0` [name: 'CK_Shipments_ShippingFee'] }
+}
+
+Table ShipmentItems {
+  ShipmentId uniqueidentifier [not null]
+  OrderItemId uniqueidentifier [not null]
+  Quantity int [not null]
+  indexes {
+    (ShipmentId, OrderItemId) [pk]
+    OrderItemId
+  }
+  checks { `Quantity > 0` [name: 'CK_ShipmentItems_Quantity'] }
+}
+
+Table ShipmentEvents {
+  ShipmentEventId uniqueidentifier [pk, not null]
+  ShipmentId uniqueidentifier [not null]
+  ProviderEventId varchar(200)
+  Status varchar(30) [not null]
+  Description nvarchar(500)
+  Location nvarchar(300)
+  OccurredAt datetimeoffset [not null]
+  ReceivedAt datetimeoffset [not null]
+  indexes {
+    (ShipmentId, OccurredAt)
+    ProviderEventId [unique, note: 'Filtered unique WHERE ProviderEventId IS NOT NULL']
+  }
+}
+
+Table Returns {
+  ReturnId uniqueidentifier [pk, not null]
+  OrderId uniqueidentifier [not null]
+  ReturnNumber varchar(40) [not null, unique]
+  Status varchar(30) [not null, default: 'Requested', note: 'Requested, Approved, Rejected, InTransit, Received, Inspected, Completed, Cancelled']
+  ReasonCode varchar(50)
+  CustomerReason nvarchar(1000)
+  AdminNote nvarchar(1000)
+  RequestedAt datetimeoffset [not null]
+  ApprovedAt datetimeoffset
+  ReceivedAt datetimeoffset
+  CompletedAt datetimeoffset
+  UpdatedAt datetimeoffset
+  RowVersion binary(8) [not null, note: 'SQL Server rowversion']
+  indexes {
+    (OrderId, Status)
+    (Status, RequestedAt)
+  }
+}
+
+Table ReturnItems {
+  ReturnId uniqueidentifier [not null]
+  OrderItemId uniqueidentifier [not null]
+  Quantity int [not null]
+  Condition varchar(30) [note: 'Unopened, Opened, Damaged, Defective']
+  Resolution varchar(30) [note: 'Refund, Replace, Reject']
+  RestockDisposition varchar(30) [note: 'Restock, Damaged, Lost, NoReturn']
+  InspectionNote nvarchar(500)
+  indexes {
+    (ReturnId, OrderItemId) [pk]
+    OrderItemId
+  }
+  checks { `Quantity > 0` [name: 'CK_ReturnItems_Quantity'] }
+}
+
+Table WishlistItems {
+  WishlistItemId uniqueidentifier [pk, not null]
+  UserId uniqueidentifier [not null]
+  ProductId uniqueidentifier [not null]
+  CreatedAt datetimeoffset [not null]
+  indexes {
+    (UserId, ProductId) [unique]
+    ProductId
+  }
+}
+
+Table Reviews {
+  ReviewId uniqueidentifier [pk, not null]
+  UserId uniqueidentifier [not null]
+  ProductId uniqueidentifier [not null]
+  OrderItemId uniqueidentifier
+  Rating tinyint [not null]
+  Title nvarchar(200)
+  Comment nvarchar(3000)
+  IsVerifiedPurchase bit [not null, default: 0]
+  Status varchar(30) [not null, default: 'Pending', note: 'Pending, Approved, Rejected']
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  indexes {
+    (UserId, ProductId) [unique]
+    (ProductId, Status, CreatedAt)
+    OrderItemId [unique, note: 'Filtered unique WHERE OrderItemId IS NOT NULL']
+  }
+  checks { `Rating BETWEEN 1 AND 5` [name: 'CK_Reviews_Rating'] }
+}
+
+Table Banners {
+  BannerId uniqueidentifier [pk, not null]
+  Title nvarchar(200) [not null]
+  Subtitle nvarchar(500)
+  MediaAssetId uniqueidentifier [not null]
+  MobileMediaAssetId uniqueidentifier
+  ButtonText nvarchar(100)
+  ButtonUrl nvarchar(500)
+  Position varchar(30) [not null, note: 'HomeHero, HomePromo, CollectionHero']
+  DisplayOrder int [not null, default: 0]
+  StartAt datetimeoffset
+  EndAt datetimeoffset
+  IsActive bit [not null, default: 1]
+  CreatedAt datetimeoffset [not null]
+  UpdatedAt datetimeoffset
+  indexes { (Position, IsActive, DisplayOrder) }
+  checks { `StartAt IS NULL OR EndAt IS NULL OR EndAt > StartAt` [name: 'CK_Banners_DateRange'] }
+}
+
+// ============================================================================
+// 8. MONOLITH RELIABILITY AND AUDIT
+// ============================================================================
+
+Table IdempotencyRecords {
+  IdempotencyRecordId uniqueidentifier [pk, not null]
+  Scope varchar(100) [not null, note: 'Checkout, CreatePayment, Refund, Other']
+  IdempotencyKey varchar(200) [not null]
+  RequestHash varchar(128) [not null]
+  ResourceType varchar(100)
+  ResourceId uniqueidentifier
+  ResponseStatusCode int
+  SanitizedResponseJson nvarchar(max)
+  Status varchar(30) [not null, default: 'Processing', note: 'Processing, Completed, Failed']
+  LockedUntil datetimeoffset
+  ExpiresAt datetimeoffset [not null]
+  CreatedAt datetimeoffset [not null]
+  CompletedAt datetimeoffset
+  indexes {
+    (Scope, IdempotencyKey) [unique]
+    (Status, LockedUntil)
+    ExpiresAt
+  }
+}
+
+Table OutboxMessages {
+  OutboxMessageId uniqueidentifier [pk, not null]
+  MessageType varchar(200) [not null]
+  AggregateType varchar(100)
+  AggregateId uniqueidentifier
+  PayloadJson nvarchar(max) [not null]
+  OccurredAt datetimeoffset [not null]
+  ProcessedAt datetimeoffset
+  AttemptCount int [not null, default: 0]
+  NextAttemptAt datetimeoffset
+  ErrorMessage nvarchar(2000)
+  indexes {
+    (ProcessedAt, NextAttemptAt)
+    (AggregateType, AggregateId)
+  }
+  checks { `AttemptCount >= 0` [name: 'CK_Outbox_AttemptCount'] }
+  Note: 'Processed by an ASP.NET Core BackgroundService in this same monolith.'
+}
+
+Table AuditLogs {
+  AuditLogId uniqueidentifier [pk, not null]
+  UserId uniqueidentifier
+  Action varchar(150) [not null]
+  EntityType varchar(100) [not null]
+  EntityId nvarchar(100)
+  CorrelationId uniqueidentifier
+  IpAddress varchar(64)
+  UserAgent nvarchar(500)
+  BeforeJson nvarchar(max)
+  AfterJson nvarchar(max)
+  CreatedAt datetimeoffset [not null]
+  indexes {
+    (EntityType, EntityId, CreatedAt)
+    (UserId, CreatedAt)
+    CorrelationId
+  }
+  Note: 'Append-only. Redact passwords, secrets, tokens and sensitive payment/customer data.'
+}
+
+// ============================================================================
+// FOREIGN KEYS — DELETE HISTORY ONLY BY EXPLICIT POLICY
+// ============================================================================
+
+Ref: CarModels.CarManufacturerId > CarManufacturers.CarManufacturerId [delete: restrict]
+Ref: Categories.ParentCategoryId >? Categories.CategoryId [delete: restrict]
+Ref: Collections.CoverMediaId >? MediaAssets.MediaAssetId [delete: set null]
+Ref: Products.BrandId > Brands.BrandId [delete: restrict]
+Ref: Products.CarModelId >? CarModels.CarModelId [delete: set null]
+Ref: ProductVariants.ProductId > Products.ProductId [delete: restrict]
+Ref: ProductCategories.ProductId > Products.ProductId [delete: cascade]
+Ref: ProductCategories.CategoryId > Categories.CategoryId [delete: cascade]
+Ref: ProductCollections.ProductId > Products.ProductId [delete: cascade]
+Ref: ProductCollections.CollectionId > Collections.CollectionId [delete: cascade]
+Ref: ProductTags.ProductId > Products.ProductId [delete: cascade]
+Ref: ProductTags.TagId > Tags.TagId [delete: cascade]
+Ref: ProductMedia.ProductId > Products.ProductId [delete: cascade]
+Ref: ProductMedia.MediaAssetId > MediaAssets.MediaAssetId [delete: restrict]
+Ref: ProductMedia.(ProductId, VariantId) >? ProductVariants.(ProductId, VariantId) [delete: restrict]
+
+Ref: UserAddresses.UserId > Users.UserId [delete: cascade]
+Ref: Carts.UserId >? Users.UserId [delete: restrict]
+Ref: CartItems.CartId > Carts.CartId [delete: cascade]
+Ref: CartItems.VariantId > ProductVariants.VariantId [delete: restrict]
+
+Ref: CouponProducts.CouponId > Coupons.CouponId [delete: cascade]
+Ref: CouponProducts.ProductId > Products.ProductId [delete: cascade]
+Ref: CouponCategories.CouponId > Coupons.CouponId [delete: cascade]
+Ref: CouponCategories.CategoryId > Categories.CategoryId [delete: cascade]
+Ref: CouponVariants.CouponId > Coupons.CouponId [delete: cascade]
+Ref: CouponVariants.VariantId > ProductVariants.VariantId [delete: cascade]
+
+Ref: Orders.UserId >? Users.UserId [delete: restrict]
+Ref: OrderItems.OrderId > Orders.OrderId [delete: restrict]
+Ref: OrderItems.VariantId > ProductVariants.VariantId [delete: restrict]
+Ref: OrderItems.(ProductLaunchId, VariantId) >? ProductLaunches.(ProductLaunchId, VariantId) [delete: restrict]
+Ref: OrderDiscounts.OrderId > Orders.OrderId [delete: restrict]
+Ref: OrderDiscounts.CouponId >? Coupons.CouponId [delete: restrict]
+Ref: OrderDiscounts.CreatedByUserId >? Users.UserId [delete: restrict]
+Ref: OrderDiscountAllocations.OrderDiscountId > OrderDiscounts.OrderDiscountId [delete: restrict]
+Ref: OrderDiscountAllocations.OrderItemId > OrderItems.OrderItemId [delete: restrict]
+Ref: CouponRedemptions.CouponId > Coupons.CouponId [delete: restrict]
+Ref: CouponRedemptions.OrderId > Orders.OrderId [delete: restrict]
+Ref: CouponRedemptions.UserId >? Users.UserId [delete: restrict]
+Ref: OrderStatusHistory.OrderId > Orders.OrderId [delete: restrict]
+Ref: OrderStatusHistory.ChangedByUserId >? Users.UserId [delete: restrict]
+
+Ref: PaymentIntents.OrderId > Orders.OrderId [delete: restrict]
+Ref: PaymentAttempts.PaymentIntentId > PaymentIntents.PaymentIntentId [delete: restrict]
+Ref: PaymentAttemptAttachments.PaymentAttemptId > PaymentAttempts.PaymentAttemptId [delete: restrict]
+Ref: PaymentAttemptAttachments.MediaAssetId > MediaAssets.MediaAssetId [delete: restrict]
+Ref: PaymentEvents.PaymentAttemptId >? PaymentAttempts.PaymentAttemptId [delete: restrict]
+Ref: Refunds.PaymentAttemptId > PaymentAttempts.PaymentAttemptId [delete: restrict]
+Ref: Refunds.RequestedByUserId >? Users.UserId [delete: restrict]
+Ref: RefundItems.RefundId > Refunds.RefundId [delete: restrict]
+Ref: RefundItems.OrderItemId > OrderItems.OrderItemId [delete: restrict]
+Ref: PaymentTransactions.PaymentAttemptId > PaymentAttempts.PaymentAttemptId [delete: restrict]
+Ref: PaymentTransactions.RefundId >? Refunds.RefundId [delete: restrict]
+Ref: PaymentReconciliations.PaymentAttemptId > PaymentAttempts.PaymentAttemptId [delete: restrict]
+
+Ref: InventoryBalances.LocationId > InventoryLocations.LocationId [delete: restrict]
+Ref: InventoryBalances.VariantId > ProductVariants.VariantId [delete: restrict]
+Ref: InventoryMovements.LocationId > InventoryLocations.LocationId [delete: restrict]
+Ref: InventoryMovements.VariantId > ProductVariants.VariantId [delete: restrict]
+Ref: InventoryMovements.CreatedByUserId >? Users.UserId [delete: restrict]
+Ref: StockReservations.(OrderItemId, VariantId) > OrderItems.(OrderItemId, VariantId) [delete: restrict]
+Ref: StockReservations.LocationId > InventoryLocations.LocationId [delete: restrict]
+Ref: PurchaseOrders.SupplierId > Suppliers.SupplierId [delete: restrict]
+Ref: PurchaseOrders.DestinationLocationId > InventoryLocations.LocationId [delete: restrict]
+Ref: PurchaseOrders.CreatedByUserId >? Users.UserId [delete: restrict]
+Ref: PurchaseOrderItems.PurchaseOrderId > PurchaseOrders.PurchaseOrderId [delete: restrict]
+Ref: PurchaseOrderItems.VariantId > ProductVariants.VariantId [delete: restrict]
+Ref: GoodsReceipts.PurchaseOrderId > PurchaseOrders.PurchaseOrderId [delete: restrict]
+Ref: GoodsReceipts.LocationId > InventoryLocations.LocationId [delete: restrict]
+Ref: GoodsReceipts.ReceivedByUserId >? Users.UserId [delete: restrict]
+Ref: GoodsReceiptItems.GoodsReceiptId > GoodsReceipts.GoodsReceiptId [delete: restrict]
+Ref: GoodsReceiptItems.PurchaseOrderItemId > PurchaseOrderItems.PurchaseOrderItemId [delete: restrict]
+
+Ref: ProductLaunches.VariantId > ProductVariants.VariantId [delete: restrict]
+Ref: LaunchReservations.ProductLaunchId > ProductLaunches.ProductLaunchId [delete: restrict]
+Ref: LaunchReservations.OrderItemId > OrderItems.OrderItemId [delete: restrict]
+Ref: LaunchReservations.UserId >? Users.UserId [delete: restrict]
+
+Ref: Shipments.OrderId > Orders.OrderId [delete: restrict]
+Ref: ShipmentItems.ShipmentId > Shipments.ShipmentId [delete: restrict]
+Ref: ShipmentItems.OrderItemId > OrderItems.OrderItemId [delete: restrict]
+Ref: ShipmentEvents.ShipmentId > Shipments.ShipmentId [delete: restrict]
+Ref: Returns.OrderId > Orders.OrderId [delete: restrict]
+Ref: ReturnItems.ReturnId > Returns.ReturnId [delete: restrict]
+Ref: ReturnItems.OrderItemId > OrderItems.OrderItemId [delete: restrict]
+Ref: WishlistItems.UserId > Users.UserId [delete: cascade]
+Ref: WishlistItems.ProductId > Products.ProductId [delete: cascade]
+Ref: Reviews.UserId > Users.UserId [delete: restrict]
+Ref: Reviews.ProductId > Products.ProductId [delete: restrict]
+Ref: Reviews.OrderItemId >? OrderItems.OrderItemId [delete: restrict]
+Ref: Banners.MediaAssetId > MediaAssets.MediaAssetId [delete: restrict]
+Ref: Banners.MobileMediaAssetId >? MediaAssets.MediaAssetId [delete: set null]
+Ref: AuditLogs.UserId >? Users.UserId [delete: restrict]
+
+// ============================================================================
+// IMPLEMENTATION RULES FOR THE MODULAR MONOLITH
+// ============================================================================
+
+// 1. Use one SQL Server database and one EF Core DbContext (entity configurations
+//    may be grouped by module). Checkout, coupon quota, stock reservations, order
+//    creation and outbox writes use one local transaction.
+//
+// 2. Configure every RowVersion with IsRowVersion(). Configure every filtered unique
+//    index described above explicitly in migrations.
+//
+// 3. Payment source of truth:
+//    - Browser return URL only displays status; it never confirms payment.
+//    - Verify signature, merchant/reference, amount, currency and state transition.
+//    - Insert PaymentEvent idempotently, append PaymentTransaction, update the
+//      intent/order and write OutboxMessages in the same transaction.
+//    - Duplicate webhooks return success without applying money twice.
+//    - Reconcile Pending/Unknown attempts through provider query APIs.
+//
+// 4. Inventory/coupon/launch counters use conditional atomic updates, RowVersion,
+//    local transactions and idempotent consume/release operations.
+//
+// 5. OutboxMessages is for reliable after-commit work such as email and carrier API
+//    calls. A BackgroundService in this same monolith processes it; no broker needed.
+//
+// 6. Production integration tests must cover concurrent checkout, overselling,
+//    coupon quota, duplicate/out-of-order callbacks, timeout then reconciliation,
+//    multiple payment attempts, partial/full refunds, reservation expiry, split
+//    shipments, partial returns and retrying outbox handlers.
